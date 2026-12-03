@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      cursor: crosshair;
+      background: transparent;
+      user-select: none;
+    }
+    #overlay {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      background: rgba(0, 0, 0, 0.3);
+      z-index: 1;
+    }
+    #selection {
+      position: absolute;
+      border: 2px solid #00bfff;
+      box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.4);
+      z-index: 2;
+      display: none;
+    }
+    #selection::after {
+      content: attr(data-size);
+      position: absolute;
+      bottom: -25px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.8);
+      color: #fff;
+      padding: 2px 8px;
+      border-radius: 3px;
+      font-size: 12px;
+      font-family: 'Segoe UI', sans-serif;
+      white-space: nowrap;
+    }
+    #ratio-hint {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.8);
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-size: 14px;
+      font-family: 'Segoe UI', sans-serif;
+      z-index: 10;
+    }
+    #instructions {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.8);
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-family: 'Segoe UI', sans-serif;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <div id="overlay"></div>
+  <div id="selection"></div>
+  <div id="ratio-hint">Выделите область</div>
+  <div id="instructions">ЛКМ — выделить | ESC — отмена</div>
+
+  <script>
+    let startX, startY;
+    let isSelecting = false;
+    let aspectRatio = 'free';
+    let screenW = 1920;
+    let screenH = 1080;
+    
+    const selectionEl = document.getElementById('selection');
+    const ratioHint = document.getElementById('ratio-hint');
+
+    // Receive settings from main process
+    window.electronAPI.onSelectionSettings((settings) => {
+      aspectRatio = settings.aspectRatio;
+      screenW = settings.screenWidth;
+      screenH = settings.screenHeight;
+      
+      const ratioLabels = {
+        'free': 'Свободное выделение',
+        '16:9': '16:9',
+        '1:1': '1:1',
+        '4:3': '4:3',
+        '3:4': '3:4'
+      };
+      ratioHint.textContent = `Формат: ${ratioLabels[aspectRatio] || 'Свободное'}`;
+    });
+
+    function getAspectRatio() {
+      switch(aspectRatio) {
+        case '16:9': return 16/9;
+        case '1:1': return 1;
+        case '4:3': return 4/3;
+        case '3:4': return 3/4;
+        default: return null;
+      }
+    }
+
+    document.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      isSelecting = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      selectionEl.style.display = 'block';
+      selectionEl.style.left = startX + 'px';
+      selectionEl.style.top = startY + 'px';
+      selectionEl.style.width = '0px';
+      selectionEl.style.height = '0px';
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (!isSelecting) return;
+      
+      let currentX = e.clientX;
+      let currentY = e.clientY;
+      
+      const ratio = getAspectRatio();
+      let x = Math.min(startX, currentX);
+      let y = Math.min(startY, currentY);
+      let w = Math.abs(currentX - startX);
+      let h = Math.abs(currentY - startY);
+
+      if (ratio) {
+        // Constrain to aspect ratio
+        if (w / h > ratio) {
+          w = h * ratio;
+        } else {
+          h = w / ratio;
+        }
+        
+        // Adjust position based on drag direction
+        if (currentX < startX) x = startX - w;
+        else x = startX;
+        if (currentY < startY) y = startY - h;
+        else y = startY;
+      }
+
+      // Keep within screen bounds
+      x = Math.max(0, x);
+      y = Math.max(0, y);
+      w = Math.min(w, screenW - x);
+      h = Math.min(h, screenH - y);
+
+      selectionEl.style.left = x + 'px';
+      selectionEl.style.top = y + 'px';
+      selectionEl.style.width = w + 'px';
+      selectionEl.style.height = h + 'px';
+      selectionEl.setAttribute('data-size', `${Math.round(w)} × ${Math.round(h)}`);
+    });
+
+    document.addEventListener('mouseup', (e) => {
+      if (!isSelecting) return;
+      isSelecting = false;
+
+      const rect = selectionEl.getBoundingClientRect();
+      const w = rect.width;
+      const h = rect.height;
+
+      if (w < 10 || h < 10) {
+        selectionEl.style.display = 'none';
+        return;
+      }
+
+      window.electronAPI.sendSelection({
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.round(w),
+        height: Math.round(h)
+      });
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        window.electronAPI.sendCancel();
+      }
+    });
+  </script>
+</body>
+</html>
